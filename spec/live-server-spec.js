@@ -4,18 +4,20 @@ const path = require("node:path");
 const { LiveLspClient } = require("./helpers/live-lsp-client");
 const { createProject, prepareProject, removeProject } = require("./helpers/project");
 const { exerciseServer } = require("./helpers/exercise-server");
-const { serverPath, dotnetPath, liveSuite } = require("./helpers/environment");
+const { resolveLiveEnvironment } = require("./helpers/environment");
 
-liveSuite("ide-roslyn real Roslyn protocol", () => {
-  let rootPath, client, edge, timeout, main, managed, manager;
-  beforeAll(() => {
+describe("ide-roslyn real Roslyn protocol", () => {
+  let serverPath, dotnetPath, rootPath, client, edge, timeout, main, managed, manager;
+  beforeAll(async () => {
     timeout = jasmine.DEFAULT_TIMEOUT_INTERVAL;
     jasmine.DEFAULT_TIMEOUT_INTERVAL = 180000;
+    ({ serverPath, dotnetPath } = await resolveLiveEnvironment());
   });
   afterAll(() => {
     jasmine.DEFAULT_TIMEOUT_INTERVAL = timeout;
   });
   beforeEach(async () => {
+    if (!serverPath || !dotnetPath) pending("Roslyn and the .NET SDK are not both available.");
     jasmine.useRealClock();
     rootPath = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "ide-roslyn-live-"));
     main = (await lumine.packages.activatePackage("ide-roslyn")).mainModule;
@@ -35,6 +37,7 @@ liveSuite("ide-roslyn real Roslyn protocol", () => {
     });
   });
   afterEach(async () => {
+    if (!rootPath) return;
     await client.stop();
     edge.dispose();
     managed?.dispose();

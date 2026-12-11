@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createProject, prepareProject, position, removeProject } = require("./helpers/project");
-const { serverPath, dotnetPath, liveSuite } = require("./helpers/environment");
+const { resolveLiveEnvironment } = require("./helpers/environment");
 const { sameFile } = require("./helpers/exercise-server");
 const until = async (check, label) => {
   const deadline = Date.now() + 90000;
@@ -14,16 +14,26 @@ const until = async (check, label) => {
   throw new Error(`${label} timed out`);
 };
 
-liveSuite("ide-roslyn real editor integration", () => {
-  let rootPath, editor, previousPaths, timeout, service, diagnostics, diagnosticEdge;
-  beforeAll(() => {
+describe("ide-roslyn real editor integration", () => {
+  let serverPath,
+    dotnetPath,
+    rootPath,
+    editor,
+    previousPaths,
+    timeout,
+    service,
+    diagnostics,
+    diagnosticEdge;
+  beforeAll(async () => {
     timeout = jasmine.DEFAULT_TIMEOUT_INTERVAL;
     jasmine.DEFAULT_TIMEOUT_INTERVAL = 180000;
+    ({ serverPath, dotnetPath } = await resolveLiveEnvironment());
   });
   afterAll(() => {
     jasmine.DEFAULT_TIMEOUT_INTERVAL = timeout;
   });
   beforeEach(async () => {
+    if (!serverPath || !dotnetPath) pending("Roslyn and the .NET SDK are not both available.");
     jasmine.useRealClock();
     previousPaths = lumine.project.getPaths();
     rootPath = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "ide-roslyn-editor-"));
@@ -41,6 +51,7 @@ liveSuite("ide-roslyn real editor integration", () => {
     diagnosticEdge = service.onDidPublishDiagnostics((event) => diagnostics.push(event));
   });
   afterEach(async () => {
+    if (!rootPath) return;
     diagnosticEdge?.dispose();
     editor?.destroy();
     for (const name of ["ide-roslyn", "ide", "language-csharp"])

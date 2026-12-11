@@ -252,10 +252,10 @@ describe("ide-roslyn adapter and NuGet management", () => {
       }),
     ).toBeRejectedWithError(/must name a file/);
   });
-  it("finds executable files and ignores missing candidates", () => {
+  it("finds executable files and ignores missing candidates", async () => {
     const name = path.basename(process.execPath, path.extname(process.execPath));
-    expect(findOnPath(name, { PATH: path.dirname(process.execPath) })).toBe(process.execPath);
-    expect(findOnPath("absent-roslyn", { PATH: scratch })).toBeNull();
+    expect(await findOnPath(name, { PATH: path.dirname(process.execPath) })).toBe(process.execPath);
+    expect(await findOnPath("absent-roslyn", { PATH: scratch })).toBeNull();
   });
   it("launches the chosen official tool's adjacent engine instead of its relay", async () => {
     const relay = path.join(scratch, "roslyn-language-server.dll");
