@@ -1,7 +1,10 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
 const fs = require("node:fs");
+const path = require("node:path");
+const { holdBody, verifyMetadataCancellation } = require(
+  path.join(lumine.packages.resolvePackagePath("ide"), "spec", "helpers", "metadata-requests"),
+);
 
 describe("Roslyn metadata request lifetime", () => {
   let server, controller;
@@ -16,73 +19,14 @@ describe("Roslyn metadata request lifetime", () => {
     await lumine.packages.deactivatePackage("ide-roslyn");
     await lumine.packages.deactivatePackage("ide");
   });
-  it("does not fetch for an already cancelled API", async (t) => {
-    const fetch = t.mock.method(
-      global,
-      "fetch",
-      globalThis.mockResult.async(response({ versions: [version] })),
-    );
-    controller.abort(new Error("cancelled lookup"));
-    await assert.rejects(server.latestServerVersion({ signal: controller.signal }), {
-      message: "cancelled lookup",
-    });
-    assert.equal(fetch.mock.callCount(), 0);
+
+  verifyMetadataCancellation({
+    packageName: "ide-roslyn",
+    lookup: (signal) => server.latestServerVersion({ signal }),
+    reader: "json",
+    body: { versions: [version] },
   });
-  it("rejects a fetch completing after cancellation", async (t) => {
-    const held = Promise.withResolvers();
-    t.mock.method(global, "fetch", globalThis.mockResult.value(held.promise));
-    const pending = server.latestServerVersion({ signal: controller.signal });
-    controller.abort(new Error("cancelled fetch"));
-    held.resolve(response({ versions: [version] }));
-    await assert.rejects(pending, { message: "cancelled fetch" });
-  });
-  it("rejects a JSON body completing after cancellation", async (t) => {
-    const held = Promise.withResolvers();
-    let reading = false;
-    t.mock.method(
-      global,
-      "fetch",
-      globalThis.mockResult.async({
-        ok: true,
-        json() {
-          reading = true;
-          return held.promise;
-        },
-      }),
-    );
-    const pending = server.latestServerVersion({ signal: controller.signal });
-    await conditionPromise(() => reading);
-    controller.abort(new Error("cancelled body"));
-    held.resolve({ versions: [version] });
-    await assert.rejects(pending, { message: "cancelled body" });
-  });
-  it("keeps the 30-second deadline through body parsing", async (t) => {
-    const timeout = new AbortController(),
-      held = Promise.withResolvers();
-    let reading = false;
-    const deadline = t.mock.method(
-      AbortSignal,
-      "timeout",
-      globalThis.mockResult.value(timeout.signal),
-    );
-    t.mock.method(
-      global,
-      "fetch",
-      globalThis.mockResult.async({
-        ok: true,
-        json() {
-          reading = true;
-          return held.promise;
-        },
-      }),
-    );
-    const pending = server.latestServerVersion({ signal: controller.signal });
-    await conditionPromise(() => reading);
-    timeout.abort(new Error("metadata deadline"));
-    held.resolve({ versions: [version] });
-    await assert.rejects(pending, { message: "metadata deadline" });
-    assert.deepEqual(globalThis.callArgs(deadline), [[30000]]);
-  });
+
   it("preserves current network, HTTP and provenance failures", async (t) => {
     const fetch = t.mock.method(
       global,
@@ -105,20 +49,14 @@ describe("Roslyn metadata request lifetime", () => {
       { message: /Unexpected NuGet/ },
     );
   });
+
   it("does not download after catalog body cancellation", async (t) => {
-    const held = Promise.withResolvers();
-    let reading = false,
-      calls = 0;
+    const held = holdBody("json");
+    let calls = 0;
     t.mock.method(global, "fetch", async () =>
       ++calls === 1
         ? response({ catalogEntry: "https://api.nuget.org/catalog.json" })
-        : {
-            ok: true,
-            json() {
-              reading = true;
-              return held.promise;
-            },
-          },
+        : held.response,
     );
     t.mock.method(fs.promises, "access", async () => {});
     const api = {
@@ -132,7 +70,7 @@ describe("Roslyn metadata request lifetime", () => {
       api,
       storagePath: path.join(lumine.getConfigDirPath(), "unused-roslyn-stage"),
     });
-    await conditionPromise(() => reading);
+    await held.reading;
     controller.abort(new Error("cancelled catalog"));
     held.resolve({
       id: server.packageFor().name,
@@ -146,30 +84,4 @@ describe("Roslyn metadata request lifetime", () => {
     assert.equal(api.downloadFile.mock.callCount(), 0);
     assert.equal(api.makeFileExecutable.mock.callCount(), 0);
   });
-  for (const mode of ["caller cancellation", "adapter withdrawal"]) {
-    it(`cancels real ManagedServers transport on ${mode}`, async (t) => {
-      await lumine.packages.deactivatePackage("ide-roslyn");
-      const ide = (await lumine.packages.activatePackage("ide")).mainModule;
-      await lumine.packages.activatePackage("ide-roslyn");
-      const managed = ide.ensureManagedServers(),
-        held = Promise.withResolvers();
-      let signal;
-      t.mock.method(global, "fetch", (_url, options) => {
-        signal = options.signal;
-        return held.promise;
-      });
-      const pending = managed.latestVersion(managed.adapterFor("ide-roslyn"), {
-        force: true,
-        signal: controller.signal,
-      });
-      await conditionPromise(() => signal);
-      if (mode === "caller cancellation") controller.abort();
-      else await lumine.packages.deactivatePackage("ide-roslyn");
-      await assert.rejects(pending);
-      assert.equal(signal.aborted, true);
-      held.resolve(response({ versions: [version] }));
-      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-      assert.equal(managed.latest.has("ide-roslyn"), false);
-    });
-  }
 });
