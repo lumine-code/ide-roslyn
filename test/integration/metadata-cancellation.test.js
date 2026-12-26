@@ -7,13 +7,6 @@ describe("Roslyn metadata request lifetime", () => {
   let server, controller;
   const version = "5.0.0";
   const response = (data) => ({ ok: true, json: async () => data });
-  function deferred() {
-    let resolve;
-    const promise = new Promise((done) => {
-      resolve = done;
-    });
-    return { promise, resolve };
-  }
   beforeEach(async () => {
     await lumine.packages.activatePackage("ide-roslyn");
     server = require("../../lib/server");
@@ -36,7 +29,7 @@ describe("Roslyn metadata request lifetime", () => {
     assert.equal(fetch.mock.callCount(), 0);
   });
   it("rejects a fetch completing after cancellation", async (t) => {
-    const held = deferred();
+    const held = Promise.withResolvers();
     t.mock.method(global, "fetch", globalThis.mockResult.value(held.promise));
     const pending = server.latestServerVersion({ signal: controller.signal });
     controller.abort(new Error("cancelled fetch"));
@@ -44,7 +37,7 @@ describe("Roslyn metadata request lifetime", () => {
     await assert.rejects(pending, { message: "cancelled fetch" });
   });
   it("rejects a JSON body completing after cancellation", async (t) => {
-    const held = deferred();
+    const held = Promise.withResolvers();
     let reading = false;
     t.mock.method(
       global,
@@ -65,7 +58,7 @@ describe("Roslyn metadata request lifetime", () => {
   });
   it("keeps the 30-second deadline through body parsing", async (t) => {
     const timeout = new AbortController(),
-      held = deferred();
+      held = Promise.withResolvers();
     let reading = false;
     const deadline = t.mock.method(
       AbortSignal,
@@ -113,7 +106,7 @@ describe("Roslyn metadata request lifetime", () => {
     );
   });
   it("does not download after catalog body cancellation", async (t) => {
-    const held = deferred();
+    const held = Promise.withResolvers();
     let reading = false,
       calls = 0;
     t.mock.method(global, "fetch", async () =>
@@ -159,7 +152,7 @@ describe("Roslyn metadata request lifetime", () => {
       const ide = (await lumine.packages.activatePackage("ide")).mainModule;
       await lumine.packages.activatePackage("ide-roslyn");
       const managed = ide.ensureManagedServers(),
-        held = deferred();
+        held = Promise.withResolvers();
       let signal;
       t.mock.method(global, "fetch", (_url, options) => {
         signal = options.signal;
