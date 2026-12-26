@@ -345,20 +345,12 @@ describe("ide-roslyn adapter and NuGet management", () => {
     t.mock.method(
       server,
       "fetchJson",
-      (
-        (value) => async () =>
-          value
-      )({
+      globalThis.mockResult.async({
         versions: ["5.11.0-1.26380.4", "5.12.0-1.26475.2"],
       }),
     );
     assert.equal(await server.latestServerVersion(), "5.12.0-1.26475.2");
-    server.fetchJson.mock.mockImplementation(
-      (
-        (value) => async () =>
-          value
-      )({ versions: [] }),
-    );
+    server.fetchJson.mock.mockImplementation(globalThis.mockResult.async({ versions: [] }));
     await assert.rejects(server.latestServerVersion(), { message: /no valid Roslyn version/ });
     await assert.rejects(
       server.installServer({ storagePath: scratch, version: "../escape", api: {} }),

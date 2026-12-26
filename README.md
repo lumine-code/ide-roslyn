@@ -38,6 +38,10 @@ Inlay hints follow Roslyn's defaults until Parameter Hints or Type Hints is enab
 - `ide`: consumed to register and configure the C# language server.
 - `background-tips.provider`: provided to background-tips to describe C# projects and SDK setup.
 
+## Testing
+
+The managed installation test downloads and installs the Roslyn NuGet package in a temporary directory. Set `LUMINE_TEST_MANAGED_INSTALL=1` when running `npm test` locally to include it. The integration workflow enables this test with `REQUIRE_ROSLYN`.
+
 ## Contributing
 
 Got ideas to make this package better, found a bug, or want to help add new features? Just drop your thoughts on GitHub. Any feedback is welcome!

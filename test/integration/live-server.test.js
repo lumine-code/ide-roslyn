@@ -73,7 +73,14 @@ describe("ide-roslyn real Roslyn protocol", () => {
   );
   it(
     "downloads the verified official NuGet package and runs its managed DLL",
-    { timeout: 180000 },
+    {
+      timeout: 180000,
+      skip:
+        !process.env.CI &&
+        !process.env.REQUIRE_ROSLYN &&
+        process.env.LUMINE_TEST_MANAGED_INSTALL !== "1" &&
+        "Set LUMINE_TEST_MANAGED_INSTALL=1 to download and install the Roslyn NuGet package.",
+    },
     async (t) => {
       if (!serverPath || !dotnetPath)
         return t.skip("Roslyn and the .NET SDK are not both available.");

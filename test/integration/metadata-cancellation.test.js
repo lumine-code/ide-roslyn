@@ -27,10 +27,7 @@ describe("Roslyn metadata request lifetime", () => {
     const fetch = t.mock.method(
       global,
       "fetch",
-      (
-        (value) => async () =>
-          value
-      )(response({ versions: [version] })),
+      globalThis.mockResult.async(response({ versions: [version] })),
     );
     controller.abort(new Error("cancelled lookup"));
     await assert.rejects(server.latestServerVersion({ signal: controller.signal }), {
@@ -40,14 +37,7 @@ describe("Roslyn metadata request lifetime", () => {
   });
   it("rejects a fetch completing after cancellation", async (t) => {
     const held = deferred();
-    t.mock.method(
-      global,
-      "fetch",
-      (
-        (value) => () =>
-          value
-      )(held.promise),
-    );
+    t.mock.method(global, "fetch", globalThis.mockResult.value(held.promise));
     const pending = server.latestServerVersion({ signal: controller.signal });
     controller.abort(new Error("cancelled fetch"));
     held.resolve(response({ versions: [version] }));
@@ -59,10 +49,7 @@ describe("Roslyn metadata request lifetime", () => {
     t.mock.method(
       global,
       "fetch",
-      (
-        (value) => async () =>
-          value
-      )({
+      globalThis.mockResult.async({
         ok: true,
         json() {
           reading = true;
@@ -83,18 +70,12 @@ describe("Roslyn metadata request lifetime", () => {
     const deadline = t.mock.method(
       AbortSignal,
       "timeout",
-      (
-        (value) => () =>
-          value
-      )(timeout.signal),
+      globalThis.mockResult.value(timeout.signal),
     );
     t.mock.method(
       global,
       "fetch",
-      (
-        (value) => async () =>
-          value
-      )({
+      globalThis.mockResult.async({
         ok: true,
         json() {
           reading = true;
@@ -113,10 +94,7 @@ describe("Roslyn metadata request lifetime", () => {
     const fetch = t.mock.method(
       global,
       "fetch",
-      (
-        (value) => async () =>
-          value
-      )({ ok: false, status: 503 }),
+      globalThis.mockResult.async({ ok: false, status: 503 }),
     );
     await assert.rejects(server.latestServerVersion({ signal: controller.signal }), {
       message: /HTTP 503/,
