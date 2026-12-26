@@ -107,10 +107,7 @@ describe("Roslyn metadata request lifetime", () => {
     timeout.abort(new Error("metadata deadline"));
     held.resolve({ versions: [version] });
     await assert.rejects(pending, { message: "metadata deadline" });
-    assert.deepEqual(
-      deadline.mock.calls.map((call) => call.arguments),
-      [[30000]],
-    );
+    assert.deepEqual(globalThis.callArgs(deadline), [[30000]]);
   });
   it("preserves current network, HTTP and provenance failures", async (t) => {
     const fetch = t.mock.method(

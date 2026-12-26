@@ -11,15 +11,7 @@ const {
 } = require("../../spec/helpers/project");
 const { resolveLiveEnvironment } = require("../../spec/helpers/environment");
 const { sameFile } = require("../../spec/helpers/exercise-server");
-const until = async (check, label) => {
-  const deadline = Date.now() + 90000;
-  while (Date.now() < deadline) {
-    const value = await check();
-    if (value) return value;
-    await new Promise((resolve) => setTimeout(resolve, 30));
-  }
-  throw new Error(`${label} timed out`);
-};
+const until = (check, label) => globalThis.conditionPromise(check, label, 90000, 30);
 
 describe("ide-roslyn real editor integration", () => {
   let serverPath, dotnetPath, rootPath, editor, previousPaths, service, diagnostics, diagnosticEdge;
