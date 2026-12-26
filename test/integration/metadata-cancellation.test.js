@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it, mock } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 
@@ -13,84 +15,133 @@ describe("Roslyn metadata request lifetime", () => {
     return { promise, resolve };
   }
   beforeEach(async () => {
-    jasmine.useRealClock();
     await lumine.packages.activatePackage("ide-roslyn");
-    server = require("../lib/server");
+    server = require("../../lib/server");
     controller = new AbortController();
   });
   afterEach(async () => {
     await lumine.packages.deactivatePackage("ide-roslyn");
     await lumine.packages.deactivatePackage("ide");
   });
-  it("does not fetch for an already cancelled API", async () => {
-    const fetch = spyOn(global, "fetch").and.resolveTo(response({ versions: [version] }));
+  it("does not fetch for an already cancelled API", async (t) => {
+    const fetch = t.mock.method(
+      global,
+      "fetch",
+      (
+        (value) => async () =>
+          value
+      )(response({ versions: [version] })),
+    );
     controller.abort(new Error("cancelled lookup"));
-    await expectAsync(
-      server.latestServerVersion({ signal: controller.signal }),
-    ).toBeRejectedWithError("cancelled lookup");
-    expect(fetch).not.toHaveBeenCalled();
+    await assert.rejects(server.latestServerVersion({ signal: controller.signal }), {
+      message: "cancelled lookup",
+    });
+    assert.equal(fetch.mock.callCount(), 0);
   });
-  it("rejects a fetch completing after cancellation", async () => {
+  it("rejects a fetch completing after cancellation", async (t) => {
     const held = deferred();
-    spyOn(global, "fetch").and.returnValue(held.promise);
+    t.mock.method(
+      global,
+      "fetch",
+      (
+        (value) => () =>
+          value
+      )(held.promise),
+    );
     const pending = server.latestServerVersion({ signal: controller.signal });
     controller.abort(new Error("cancelled fetch"));
     held.resolve(response({ versions: [version] }));
-    await expectAsync(pending).toBeRejectedWithError("cancelled fetch");
+    await assert.rejects(pending, { message: "cancelled fetch" });
   });
-  it("rejects a JSON body completing after cancellation", async () => {
+  it("rejects a JSON body completing after cancellation", async (t) => {
     const held = deferred();
     let reading = false;
-    spyOn(global, "fetch").and.resolveTo({
-      ok: true,
-      json() {
-        reading = true;
-        return held.promise;
-      },
-    });
+    t.mock.method(
+      global,
+      "fetch",
+      (
+        (value) => async () =>
+          value
+      )({
+        ok: true,
+        json() {
+          reading = true;
+          return held.promise;
+        },
+      }),
+    );
     const pending = server.latestServerVersion({ signal: controller.signal });
     await conditionPromise(() => reading);
     controller.abort(new Error("cancelled body"));
     held.resolve({ versions: [version] });
-    await expectAsync(pending).toBeRejectedWithError("cancelled body");
+    await assert.rejects(pending, { message: "cancelled body" });
   });
-  it("keeps the 30-second deadline through body parsing", async () => {
+  it("keeps the 30-second deadline through body parsing", async (t) => {
     const timeout = new AbortController(),
       held = deferred();
     let reading = false;
-    const deadline = spyOn(AbortSignal, "timeout").and.returnValue(timeout.signal);
-    spyOn(global, "fetch").and.resolveTo({
-      ok: true,
-      json() {
-        reading = true;
-        return held.promise;
-      },
-    });
+    const deadline = t.mock.method(
+      AbortSignal,
+      "timeout",
+      (
+        (value) => () =>
+          value
+      )(timeout.signal),
+    );
+    t.mock.method(
+      global,
+      "fetch",
+      (
+        (value) => async () =>
+          value
+      )({
+        ok: true,
+        json() {
+          reading = true;
+          return held.promise;
+        },
+      }),
+    );
     const pending = server.latestServerVersion({ signal: controller.signal });
     await conditionPromise(() => reading);
     timeout.abort(new Error("metadata deadline"));
     held.resolve({ versions: [version] });
-    await expectAsync(pending).toBeRejectedWithError("metadata deadline");
-    expect(deadline).toHaveBeenCalledOnceWith(30000);
+    await assert.rejects(pending, { message: "metadata deadline" });
+    assert.deepEqual(
+      deadline.mock.calls.map((call) => call.arguments),
+      [[30000]],
+    );
   });
-  it("preserves current network, HTTP and provenance failures", async () => {
-    const fetch = spyOn(global, "fetch").and.resolveTo({ ok: false, status: 503 });
-    await expectAsync(
-      server.latestServerVersion({ signal: controller.signal }),
-    ).toBeRejectedWithError(/HTTP 503/);
-    fetch.and.rejectWith(new Error("network offline"));
-    await expectAsync(
-      server.latestServerVersion({ signal: controller.signal }),
-    ).toBeRejectedWithError("network offline");
-    await expectAsync(
+  it("preserves current network, HTTP and provenance failures", async (t) => {
+    const fetch = t.mock.method(
+      global,
+      "fetch",
+      (
+        (value) => async () =>
+          value
+      )({ ok: false, status: 503 }),
+    );
+    await assert.rejects(server.latestServerVersion({ signal: controller.signal }), {
+      message: /HTTP 503/,
+    });
+    fetch.mock.mockImplementation(
+      ((error) => async () => {
+        throw error;
+      })(new Error("network offline")),
+    );
+    await assert.rejects(server.latestServerVersion({ signal: controller.signal }), {
+      message: "network offline",
+    });
+    await assert.rejects(
       server.fetchJson("https://example.com/metadata", { signal: controller.signal }),
-    ).toBeRejectedWithError(/Unexpected NuGet/);
+      { message: /Unexpected NuGet/ },
+    );
   });
-  it("does not download after catalog body cancellation", async () => {
+  it("does not download after catalog body cancellation", async (t) => {
     const held = deferred();
     let reading = false,
       calls = 0;
-    spyOn(global, "fetch").and.callFake(async () =>
+    t.mock.method(global, "fetch", async () =>
       ++calls === 1
         ? response({ catalogEntry: "https://api.nuget.org/catalog.json" })
         : {
@@ -101,12 +152,12 @@ describe("Roslyn metadata request lifetime", () => {
             },
           },
     );
-    spyOn(fs.promises, "access").and.resolveTo();
+    t.mock.method(fs.promises, "access", async () => {});
     const api = {
       signal: controller.signal,
       setServerInstallationStatus() {},
-      downloadFile: jasmine.createSpy("download").and.resolveTo(),
-      makeFileExecutable: jasmine.createSpy("executable").and.resolveTo(),
+      downloadFile: mock.fn(async () => {}),
+      makeFileExecutable: mock.fn(async () => {}),
     };
     const pending = server.installServer({
       version,
@@ -123,19 +174,19 @@ describe("Roslyn metadata request lifetime", () => {
       licenseExpression: "MIT",
       repository: { url: "https://github.com/dotnet/roslyn", commit: "a".repeat(40) },
     });
-    await expectAsync(pending).toBeRejectedWithError("cancelled catalog");
-    expect(api.downloadFile).not.toHaveBeenCalled();
-    expect(api.makeFileExecutable).not.toHaveBeenCalled();
+    await assert.rejects(pending, { message: "cancelled catalog" });
+    assert.equal(api.downloadFile.mock.callCount(), 0);
+    assert.equal(api.makeFileExecutable.mock.callCount(), 0);
   });
   for (const mode of ["caller cancellation", "adapter withdrawal"]) {
-    it(`cancels real ManagedServers transport on ${mode}`, async () => {
+    it(`cancels real ManagedServers transport on ${mode}`, async (t) => {
       await lumine.packages.deactivatePackage("ide-roslyn");
       const ide = (await lumine.packages.activatePackage("ide")).mainModule;
       await lumine.packages.activatePackage("ide-roslyn");
       const managed = ide.ensureManagedServers(),
         held = deferred();
       let signal;
-      spyOn(global, "fetch").and.callFake((_url, options) => {
+      t.mock.method(global, "fetch", (_url, options) => {
         signal = options.signal;
         return held.promise;
       });
@@ -146,11 +197,11 @@ describe("Roslyn metadata request lifetime", () => {
       await conditionPromise(() => signal);
       if (mode === "caller cancellation") controller.abort();
       else await lumine.packages.deactivatePackage("ide-roslyn");
-      await expectAsync(pending).toBeRejected();
-      expect(signal.aborted).toBe(true);
+      await assert.rejects(pending);
+      assert.equal(signal.aborted, true);
       held.resolve(response({ versions: [version] }));
       for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-      expect(managed.latest.has("ide-roslyn")).toBe(false);
+      assert.equal(managed.latest.has("ide-roslyn"), false);
     });
   }
 });

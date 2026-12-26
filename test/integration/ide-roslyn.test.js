@@ -1,8 +1,10 @@
-const { resolutionContext, findOnPath } = require("./helpers/server-resolution");
+const { describe, mock, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { resolutionContext, findOnPath } = require("../../spec/helpers/server-resolution");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { removeProject } = require("./helpers/project");
+const { removeProject } = require("../../spec/helpers/project");
 
 describe("ide-roslyn adapter and NuGet management", () => {
   let main, server, adapter, edge, changed, scratch, resolver;
@@ -14,15 +16,14 @@ describe("ide-roslyn adapter and NuGet management", () => {
     edge = main.consumeIde({
       registerAdapter(value) {
         adapter = value;
-        return { dispose: jasmine.createSpy("dispose") };
+        return { dispose: mock.fn() };
       },
-      reportMissingServer: jasmine.createSpy("missing"),
+      reportMissingServer: mock.fn(),
     });
   };
   beforeEach(async () => {
-    jasmine.useRealClock();
     main = (await lumine.packages.activatePackage("ide-roslyn")).mainModule;
-    server = require("../lib/server");
+    server = require("../../lib/server");
     changed = new Set();
     scratch = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "ide-roslyn-unit-"));
     resolver = resolutionContext().resolver;
@@ -35,24 +36,24 @@ describe("ide-roslyn adapter and NuGet management", () => {
     await removeProject(scratch);
   });
   it("returns the provider edge disposable and registers the C# grammar", () => {
-    expect(edge.dispose).not.toHaveBeenCalled();
-    expect(adapter.id).toBe("ide-roslyn");
-    expect(adapter.grammarScopes).toEqual(["source.cs"]);
-    expect(adapter.languageId).toBe("csharp");
-    expect(adapter.sessionScope).toBe("project-root");
-    expect(adapter.installServer).toBe(server.installServer);
-    expect(adapter.managedServer).toBeUndefined();
-    expect(adapter.restartKeyPaths).toEqual(["ide-roslyn.serverPath", "ide-roslyn.dotnetPath"]);
+    assert.equal(edge.dispose.mock.callCount(), 0);
+    assert.equal(adapter.id, "ide-roslyn");
+    assert.deepEqual(adapter.grammarScopes, ["source.cs"]);
+    assert.equal(adapter.languageId, "csharp");
+    assert.equal(adapter.sessionScope, "project-root");
+    assert.equal(adapter.installServer, server.installServer);
+    assert.equal(adapter.managedServer, undefined);
+    assert.deepEqual(adapter.restartKeyPaths, ["ide-roslyn.serverPath", "ide-roslyn.dotnetPath"]);
   });
   it("owns one useful tip and independent provider edges", () => {
-    const first = { dispose: jasmine.createSpy("first") },
-      second = { dispose: jasmine.createSpy("second") };
-    expect(main.consumeIde({ registerAdapter: () => first })).toBe(first);
-    expect(main.consumeIde({ registerAdapter: () => second })).toBe(second);
+    const first = { dispose: mock.fn() },
+      second = { dispose: mock.fn() };
+    assert.equal(main.consumeIde({ registerAdapter: () => first }), first);
+    assert.equal(main.consumeIde({ registerAdapter: () => second }), second);
     first.dispose();
-    expect(second.dispose).not.toHaveBeenCalled();
-    expect(main.provideBackgroundTips().packageName).toBe("ide-roslyn");
-    expect(main.provideBackgroundTips().tips.length).toBe(1);
+    assert.equal(second.dispose.mock.callCount(), 0);
+    assert.equal(main.provideBackgroundTips().packageName, "ide-roslyn");
+    assert.equal(main.provideBackgroundTips().tips.length, 1);
   });
   it("reacquires the current generation after awaited unload and reload", async () => {
     const previous = main;
@@ -61,44 +62,51 @@ describe("ide-roslyn adapter and NuGet management", () => {
     await lumine.packages.unloadPackage("ide-roslyn");
     lumine.packages.loadPackage("ide-roslyn");
     main = (await lumine.packages.activatePackage("ide-roslyn")).mainModule;
-    server = require("../lib/server");
+    server = require("../../lib/server");
     register();
-    expect(main).not.toBe(previous);
-    expect(adapter.installServer).toBe(server.installServer);
+    assert.notEqual(main, previous);
+    assert.equal(adapter.installServer, server.installServer);
   });
   it("preserves Roslyn defaults and reads only supported option sections", () => {
-    expect(adapter.getSettings()).toEqual({});
-    expect(
+    assert.deepEqual(adapter.getSettings(), {});
+    assert.equal(
       adapter.getWorkspaceConfiguration(
         "csharp|inlay_hints.dotnet_enable_inlay_hints_for_parameters",
       ),
-    ).toBeUndefined();
-    expect(adapter.getWorkspaceConfiguration("editor")).toBeUndefined();
-    expect(adapter.getWorkspaceConfiguration("constructor")).toBeUndefined();
-    expect(adapter.getWorkspaceConfiguration("__proto__")).toBeUndefined();
+      undefined,
+    );
+    assert.equal(adapter.getWorkspaceConfiguration("editor"), undefined);
+    assert.equal(adapter.getWorkspaceConfiguration("constructor"), undefined);
+    assert.equal(adapter.getWorkspaceConfiguration("__proto__"), undefined);
     configure("parameterHints", "enabled");
     configure("typeHints", "disabled");
-    expect(
+    assert.equal(
       adapter.getWorkspaceConfiguration(
         "csharp|inlay_hints.dotnet_enable_inlay_hints_for_parameters",
       ),
-    ).toBe(true);
-    expect(
+      true,
+    );
+    assert.equal(
       adapter.getWorkspaceConfiguration("csharp|inlay_hints.csharp_enable_inlay_hints_for_types"),
-    ).toBe(false);
-    expect(
+      false,
+    );
+    assert.equal(
       adapter.getWorkspaceConfiguration(
         "visual_basic|inlay_hints.dotnet_enable_inlay_hints_for_parameters",
       ),
-    ).toBeUndefined();
+      undefined,
+    );
   });
   it("does not expose code lenses that require unavailable client commands", () => {
-    expect(adapter.isFeatureAvailable("codeLens")).toBe(false);
-    expect(adapter.isFeatureAvailable("typeHierarchy")).toBe(true);
-    expect(require("../package.json").configSchema.features.properties.codeLens).toBeUndefined();
+    assert.equal(adapter.isFeatureAvailable("codeLens"), false);
+    assert.equal(adapter.isFeatureAvailable("typeHierarchy"), true);
+    assert.equal(
+      require("../../package.json").configSchema.features.properties.codeLens,
+      undefined,
+    );
   });
-  it("reports missing servers through the client", async () => {
-    const missing = jasmine.createSpy("missing");
+  it("reports missing servers through the client", async (t) => {
+    const missing = mock.fn();
     main.consumeIde({
       registerAdapter(value) {
         adapter = value;
@@ -106,107 +114,112 @@ describe("ide-roslyn adapter and NuGet management", () => {
       },
       reportMissingServer: missing,
     });
-    spyOn(server, "resolveServer").and.resolveTo(null);
-    expect(await adapter.resolveServer({ rootPath: scratch })).toBeNull();
-    expect(missing.calls.argsFor(0)[0]).toBe("ide-roslyn");
-    expect(missing.calls.argsFor(0)[1].description).toContain(".NET 10 SDK");
+    t.mock.method(server, "resolveServer", async () => null);
+    assert.equal(await adapter.resolveServer({ rootPath: scratch }), null);
+    assert.equal(missing.mock.calls[0].arguments[0], "ide-roslyn");
+    assert.ok(missing.mock.calls[0].arguments[1].description.includes(".NET 10 SDK"));
   });
-  const validRuntime = () =>
-    spyOn(server, "run").and.callFake(async (_command, args) =>
+  const validRuntime = (t) =>
+    t.mock.method(server, "run", async (_command, args) =>
       args[0] === "--list-runtimes"
         ? "Microsoft.NETCore.App 10.0.12 [runtime]\n"
         : "10.0.401 [sdk]\n",
     );
-  it("uses an explicit executable without reading a corrupt managed installation", async () => {
-    validRuntime();
-    spyOn(resolver, "select").and.callThrough();
+  it("uses an explicit executable without reading a corrupt managed installation", async (t) => {
+    validRuntime(t);
+    t.mock.method(resolver, "select");
     const previous = process.env.DOTNET_ROOT;
-    const getManagedServer = jasmine
-      .createSpy("getManagedServer")
-      .and.throwError("Corrupt managed record");
+    const getManagedServer = mock.fn(() => {
+      throw new Error("Corrupt managed record");
+    });
     const launch = await server.resolveServer(resolutionContext({ getManagedServer, resolver }), {
       serverPath: process.execPath,
       dotnetPath: process.execPath,
     });
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.args).toEqual(["--stdio", "--autoLoadProjects", "--telemetryLevel", "off"]);
-    expect(launch.env.DOTNET_HOST_PATH).toBe(process.execPath);
-    expect(process.env.DOTNET_ROOT).toBe(previous);
-    expect(resolver.select.calls.count()).toBe(2);
-    expect(getManagedServer).not.toHaveBeenCalled();
-    await expectAsync(
+    assert.equal(launch.command, process.execPath);
+    assert.deepEqual(launch.args, ["--stdio", "--autoLoadProjects", "--telemetryLevel", "off"]);
+    assert.equal(launch.env.DOTNET_HOST_PATH, process.execPath);
+    assert.equal(process.env.DOTNET_ROOT, previous);
+    assert.equal(resolver.select.mock.callCount(), 2);
+    assert.equal(getManagedServer.mock.callCount(), 0);
+    await assert.rejects(
       server.resolveServer(resolutionContext({ getManagedServer, resolver }), {
         dotnetPath: process.execPath,
       }),
-    ).toBeRejectedWithError("Corrupt managed record");
+      { message: "Corrupt managed record" },
+    );
   });
-  it("launches the managed DLL with the selected dotnet runtime", async () => {
+  it("launches the managed DLL with the selected dotnet runtime", async (t) => {
     const modulePath = path.join(scratch, "roslyn.dll");
     fs.writeFileSync(modulePath, "fixture");
-    validRuntime();
-    spyOn(resolver, "select").and.callThrough();
+    validRuntime(t);
+    t.mock.method(resolver, "select");
     const launch = await server.resolveServer(
       resolutionContext({ managedServer: { modulePath, version: "5.12.0-1.26475.2" }, resolver }),
       { serverPath: "", dotnetPath: process.execPath },
     );
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.args[0]).toBe(modulePath);
-    expect(launch.version).toBe("5.12.0-1.26475.2");
-    expect(resolver.select.calls.count()).toBe(2);
+    assert.equal(launch.command, process.execPath);
+    assert.equal(launch.args[0], modulePath);
+    assert.equal(launch.version, "5.12.0-1.26475.2");
+    assert.equal(resolver.select.mock.callCount(), 2);
   });
-  it("discovers PATH only after explicit and managed settings are absent", async () => {
-    validRuntime();
+  it("discovers PATH only after explicit and managed settings are absent", async (t) => {
+    validRuntime(t);
     const select = resolver.select;
-    spyOn(resolver, "select").and.callFake((options) =>
+    t.mock.method(resolver, "select", (options) =>
       select({ ...options, names: [], candidates: [process.execPath] }),
     );
-    expect(
+    assert.equal(
       (
         await server.resolveServer(resolutionContext({ managedServer: null, resolver }), {
           serverPath: "",
           dotnetPath: "",
         })
       ).command,
-    ).toBe(process.execPath);
-    expect(resolver.select.calls.argsFor(0)[0].names).toEqual(["roslyn-language-server"]);
-    expect(resolver.select.calls.argsFor(1)[0].names).toEqual(["dotnet"]);
+      process.execPath,
+    );
+    assert.deepEqual(resolver.select.mock.calls[0].arguments[0].names, ["roslyn-language-server"]);
+    assert.deepEqual(resolver.select.mock.calls[1].arguments[0].names, ["dotnet"]);
   });
-  it("returns null for no server and never replaces an invalid explicit path", async () => {
+  it("returns null for no server and never replaces an invalid explicit path", async (t) => {
     resolver = resolutionContext({ environment: { PATH: "" } }).resolver;
-    spyOn(resolver, "select").and.callThrough();
-    expect(
+    t.mock.method(resolver, "select");
+    assert.equal(
       await server.resolveServer(resolutionContext({ managedServer: null, resolver }), {
         serverPath: "",
         dotnetPath: process.execPath,
       }),
-    ).toBeNull();
-    await expectAsync(
+      null,
+    );
+    await assert.rejects(
       server.resolveServer(
         resolutionContext({ managedServer: { binaryPath: process.execPath }, resolver }),
         { serverPath: path.join(scratch, "absent.dll"), dotnetPath: process.execPath },
       ),
-    ).toBeRejected();
-    expect(resolver.select.calls.count()).toBe(2);
+    );
+    assert.equal(resolver.select.mock.callCount(), 2);
   });
-  it("explains missing runtime and SDK requirements before launching", async () => {
-    spyOn(server, "run").and.resolveTo("Microsoft.NETCore.App 8.0.30 [runtime]");
-    await expectAsync(
+  it("explains missing runtime and SDK requirements before launching", async (t) => {
+    t.mock.method(server, "run", async () => "Microsoft.NETCore.App 8.0.30 [runtime]");
+    await assert.rejects(
       server.resolveServer(resolutionContext({ managedServer: null, resolver }), {
         serverPath: process.execPath,
         dotnetPath: process.execPath,
       }),
-    ).toBeRejectedWithError(/\.NET 10 runtime/);
-    server.run.and.callFake(async (_command, args) =>
+      { message: /\.NET 10 runtime/ },
+    );
+    server.run.mock.mockImplementation(async (_command, args) =>
       args[0] === "--list-runtimes" ? "Microsoft.NETCore.App 10.0.12 [runtime]" : "",
     );
-    await expectAsync(
+    await assert.rejects(
       server.resolveServer(resolutionContext({ managedServer: null, resolver }), {
         serverPath: process.execPath,
         dotnetPath: process.execPath,
       }),
-    ).toBeRejectedWithError(/installed .NET SDK/);
+      { message: /installed .NET SDK/ },
+    );
   });
-  it("continues past an older discovered dotnet host to a supported SDK", async () => {
+  it("continues past an older discovered dotnet host to a supported SDK", async (t) => {
     const folders = ["old-dotnet", "supported-dotnet"].map((name) => path.join(scratch, name));
     const native = process.platform === "win32" ? "dotnet.exe" : "dotnet";
     for (const folder of folders) {
@@ -214,60 +227,65 @@ describe("ide-roslyn adapter and NuGet management", () => {
       fs.copyFileSync(process.execPath, path.join(folder, native));
       fs.chmodSync(path.join(folder, native), 0o755);
     }
-    spyOn(server, "run").and.callFake(async (command, args) =>
+    t.mock.method(server, "run", async (command, args) =>
       args[0] === "--list-runtimes"
         ? `Microsoft.NETCore.App ${command.startsWith(folders[0]) ? "8.0.30" : "10.0.12"} [runtime]\n`
         : "10.0.401 [sdk]\n",
     );
     const context = resolutionContext({ environment: { PATH: folders.join(path.delimiter) } });
     const launch = await server.resolveServer(context, { serverPath: process.execPath });
-    expect(launch.env.DOTNET_HOST_PATH).toBe(path.join(folders[1], native));
-    await expectAsync(
+    assert.equal(launch.env.DOTNET_HOST_PATH, path.join(folders[1], native));
+    await assert.rejects(
       server.resolveServer(context, {
         serverPath: process.execPath,
         dotnetPath: path.join(folders[0], native),
       }),
-    ).toBeRejectedWithError(/\.NET 10 runtime/);
+      { message: /\.NET 10 runtime/ },
+    );
   });
-  it("derives the runtime root from the real dotnet host and rejects directories", async () => {
-    validRuntime();
+  it("derives the runtime root from the real dotnet host and rejects directories", async (t) => {
+    validRuntime(t);
     const canonical = await fs.promises.realpath(process.execPath);
     const link = path.join(scratch, process.platform === "win32" ? "dotnet.exe" : "dotnet");
     fs.copyFileSync(process.execPath, link);
     // Test canonical host selection without requiring Windows symlink privileges.
-    spyOn(fs.promises, "realpath").and.callFake(async (file) => (file === link ? canonical : file));
-    spyOn(fs.promises, "access").and.resolveTo();
+    t.mock.method(fs.promises, "realpath", async (file) => (file === link ? canonical : file));
+    t.mock.method(fs.promises, "access", async () => {});
     const modulePath = path.join(scratch, "roslyn.dll");
     fs.writeFileSync(modulePath, "fixture");
     const launch = await server.resolveServer(
       resolutionContext({ managedServer: null, resolver }),
       { serverPath: modulePath, dotnetPath: link },
     );
-    expect(launch.command).toBe(canonical);
-    expect(launch.env.DOTNET_ROOT).toBe(path.dirname(canonical));
-    await expectAsync(
+    assert.equal(launch.command, canonical);
+    assert.equal(launch.env.DOTNET_ROOT, path.dirname(canonical));
+    await assert.rejects(
       server.resolveServer(resolutionContext({ managedServer: null, resolver }), {
         serverPath: scratch,
         dotnetPath: process.execPath,
       }),
-    ).toBeRejectedWithError(/must name a file/);
+      { message: /must name a file/ },
+    );
   });
   it("finds executable files and ignores missing candidates", async () => {
     const name = path.basename(process.execPath, path.extname(process.execPath));
-    expect(await findOnPath(name, { PATH: path.dirname(process.execPath) })).toBe(process.execPath);
-    expect(await findOnPath("absent-roslyn", { PATH: scratch })).toBeNull();
+    assert.equal(
+      await findOnPath(name, { PATH: path.dirname(process.execPath) }),
+      process.execPath,
+    );
+    assert.equal(await findOnPath("absent-roslyn", { PATH: scratch }), null);
   });
-  it("launches the chosen official tool's adjacent engine instead of its relay", async () => {
+  it("launches the chosen official tool's adjacent engine instead of its relay", async (t) => {
     const relay = path.join(scratch, "roslyn-language-server.dll");
     const engine = path.join(scratch, "Microsoft.CodeAnalysis.LanguageServer.dll");
     fs.writeFileSync(relay, "relay");
     fs.writeFileSync(engine, "engine");
-    validRuntime();
+    validRuntime(t);
     const launch = await server.resolveServer(
       resolutionContext({ managedServer: { modulePath: "/other/engine.dll" }, resolver }),
       { serverPath: relay, dotnetPath: process.execPath },
     );
-    expect(launch.args[0]).toBe(engine);
+    assert.equal(launch.args[0], engine);
   });
   it("resolves a unique .NET tool payload and refuses to guess between versions", async () => {
     const shim = path.join(
@@ -287,10 +305,10 @@ describe("ide-roslyn adapter and NuGet management", () => {
       );
     fs.mkdirSync(path.dirname(engine("5.12.0-1.26475.2")), { recursive: true });
     fs.writeFileSync(engine("5.12.0-1.26475.2"), "engine");
-    expect(await server.engineFor(shim)).toBe(engine("5.12.0-1.26475.2"));
+    assert.equal(await server.engineFor(shim), engine("5.12.0-1.26475.2"));
     fs.mkdirSync(path.dirname(engine("5.11.0-1.26380.4")), { recursive: true });
     fs.writeFileSync(engine("5.11.0-1.26380.4"), "older engine");
-    await expectAsync(server.engineFor(shim)).toBeRejectedWithError(/Several Roslyn tool versions/);
+    await assert.rejects(server.engineFor(shim), { message: /Several Roslyn tool versions/ });
   });
   it("reads the SDK Windows shim's exact target without running it or choosing a newer version", async () => {
     const shim = path.join(scratch, "roslyn-language-server.cmd");
@@ -306,9 +324,9 @@ describe("ide-roslyn adapter and NuGet management", () => {
     const newer = engine.replaceAll("5.11.0-1.26380.4", "5.12.0-1.26475.2");
     fs.mkdirSync(path.dirname(newer), { recursive: true });
     fs.writeFileSync(newer, "newer engine");
-    expect(await server.engineFor(shim)).toBe(engine);
+    assert.equal(await server.engineFor(shim), engine);
     fs.writeFileSync(shim, "echo custom script\n");
-    await expectAsync(server.engineFor(shim)).toBeRejectedWithError(/Several Roslyn tool versions/);
+    await assert.rejects(server.engineFor(shim), { message: /Several Roslyn tool versions/ });
   });
   it("selects the exact official package for six supported platforms", () => {
     for (const [platform, target] of [
@@ -317,24 +335,35 @@ describe("ide-roslyn adapter and NuGet management", () => {
       ["darwin", "osx"],
     ])
       for (const arch of ["x64", "arm64"])
-        expect(server.packageFor(platform, arch)).toEqual({
+        assert.deepEqual(server.packageFor(platform, arch), {
           name: `roslyn-language-server.${target}-${arch}`,
           target: `${target}-${arch}`,
         });
-    expect(() => server.packageFor("linux", "ia32")).toThrowError(/no supported build/);
+    assert.throws(() => server.packageFor("linux", "ia32"), { message: /no supported build/ });
   });
-  it("reads the newest NuGet version and rejects malformed metadata", async () => {
-    spyOn(server, "fetchJson").and.resolveTo({
-      versions: ["5.11.0-1.26380.4", "5.12.0-1.26475.2"],
-    });
-    expect(await server.latestServerVersion()).toBe("5.12.0-1.26475.2");
-    server.fetchJson.and.resolveTo({ versions: [] });
-    await expectAsync(server.latestServerVersion()).toBeRejectedWithError(
-      /no valid Roslyn version/,
+  it("reads the newest NuGet version and rejects malformed metadata", async (t) => {
+    t.mock.method(
+      server,
+      "fetchJson",
+      (
+        (value) => async () =>
+          value
+      )({
+        versions: ["5.11.0-1.26380.4", "5.12.0-1.26475.2"],
+      }),
     );
-    await expectAsync(
+    assert.equal(await server.latestServerVersion(), "5.12.0-1.26475.2");
+    server.fetchJson.mock.mockImplementation(
+      (
+        (value) => async () =>
+          value
+      )({ versions: [] }),
+    );
+    await assert.rejects(server.latestServerVersion(), { message: /no valid Roslyn version/ });
+    await assert.rejects(
       server.installServer({ storagePath: scratch, version: "../escape", api: {} }),
-    ).toBeRejectedWithError(/Invalid Roslyn/);
+      { message: /Invalid Roslyn/ },
+    );
   });
   const metadata = () => ({
     id: server.packageFor().name,
@@ -347,15 +376,15 @@ describe("ide-roslyn adapter and NuGet management", () => {
       commit: "5b9ef758c8925995cc1edd3242727e34a71bcd7d",
     },
   });
-  it("uses official catalog SHA512 provenance and preserves the full platform payload", async () => {
-    spyOn(server, "fetchJson").and.callFake(async (url) =>
+  it("uses official catalog SHA512 provenance and preserves the full platform payload", async (t) => {
+    t.mock.method(server, "fetchJson", async (url) =>
       url.includes("registration")
         ? { catalogEntry: "https://api.nuget.org/v3/catalog0/fixture.json" }
         : metadata(),
     );
     const api = {
-      setServerInstallationStatus: jasmine.createSpy("status"),
-      downloadFile: jasmine.createSpy("download").and.callFake(async (_url, directory) => {
+      setServerInstallationStatus: mock.fn(),
+      downloadFile: mock.fn(async (_url, directory) => {
         const payload = path.join(directory, "tools", "net10.0", server.packageFor().target);
         fs.mkdirSync(payload, { recursive: true });
         fs.writeFileSync(
@@ -363,21 +392,22 @@ describe("ide-roslyn adapter and NuGet management", () => {
           "fixture",
         );
       }),
-      makeFileExecutable: jasmine.createSpy("executable").and.resolveTo(),
+      makeFileExecutable: mock.fn(async () => {}),
     };
     const installed = await server.installServer({
       storagePath: scratch,
       version: "5.12.0-1.26475.2",
       api,
     });
-    expect(installed.checksum).toBe(`sha512:${Buffer.alloc(64, 5).toString("hex")}`);
-    expect(installed.source).toBe("nuget");
-    expect(installed.commit).toBe(metadata().repository.commit);
-    expect(api.downloadFile.calls.argsFor(0)[2]).toEqual({
+    assert.equal(installed.checksum, `sha512:${Buffer.alloc(64, 5).toString("hex")}`);
+    assert.equal(installed.source, "nuget");
+    assert.equal(installed.commit, metadata().repository.commit);
+    assert.deepEqual(api.downloadFile.mock.calls[0].arguments[2], {
       type: "zip",
       digest: installed.checksum,
     });
-    expect(installed.module).toBe(
+    assert.equal(
+      installed.module,
       path.join(
         "tools",
         "net10.0",
@@ -385,16 +415,16 @@ describe("ide-roslyn adapter and NuGet management", () => {
         "Microsoft.CodeAnalysis.LanguageServer.dll",
       ),
     );
-    expect(api.makeFileExecutable).toHaveBeenCalled();
+    assert.notEqual(api.makeFileExecutable.mock.callCount(), 0);
   });
-  it("refuses unverified or foreign packages before downloading", async () => {
+  it("refuses unverified or foreign packages before downloading", async (t) => {
     let response = metadata();
-    spyOn(server, "fetchJson").and.callFake(async (url) =>
+    t.mock.method(server, "fetchJson", async (url) =>
       url.includes("registration")
         ? { catalogEntry: "https://api.nuget.org/v3/catalog0/fixture.json" }
         : response,
     );
-    const api = { setServerInstallationStatus() {}, downloadFile: jasmine.createSpy("download") };
+    const api = { setServerInstallationStatus() {}, downloadFile: mock.fn() };
     for (const override of [
       { packageHash: "" },
       { packageHashAlgorithm: "SHA256" },
@@ -403,16 +433,17 @@ describe("ide-roslyn adapter and NuGet management", () => {
       { repository: { url: "https://example.org" } },
     ]) {
       response = { ...metadata(), ...override };
-      await expectAsync(
+      await assert.rejects(
         server.installServer({ storagePath: scratch, version: "5.12.0-1.26475.2", api }),
-      ).toBeRejectedWithError(/invalid Roslyn provenance/);
+        { message: /invalid Roslyn provenance/ },
+      );
     }
-    expect(api.downloadFile).not.toHaveBeenCalled();
+    assert.equal(api.downloadFile.mock.callCount(), 0);
   });
   it("rejects foreign metadata URLs and unsafe fixture cleanup", async () => {
-    await expectAsync(server.fetchJson("https://example.org/foreign.json")).toBeRejectedWithError(
-      /Unexpected NuGet/,
-    );
-    expect(() => removeProject(os.tmpdir())).toThrowError(/Refusing to remove/);
+    await assert.rejects(server.fetchJson("https://example.org/foreign.json"), {
+      message: /Unexpected NuGet/,
+    });
+    assert.throws(() => removeProject(os.tmpdir()), { message: /Refusing to remove/ });
   });
 });

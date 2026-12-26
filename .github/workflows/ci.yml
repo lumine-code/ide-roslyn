@@ -35,7 +35,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      LUMINE_JASMINE_REPORTER: list
       LUMINE_TEST_PACKAGES: ide language-csharp
       ROSLYN_VERSION: 5.13.0-1.26514.10
       REQUIRE_ROSLYN: 1
@@ -97,7 +96,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/.test-home/packages"
           ln -s "$GITHUB_WORKSPACE/ide" "$GITHUB_WORKSPACE/.test-home/packages/ide"
           ln -s "$GITHUB_WORKSPACE/language-csharp" "$GITHUB_WORKSPACE/.test-home/packages/language-csharp"
-      - name: Run Jasmine specs against the real editor and server
+      - name: Run editor tests against the real editor and server
         working-directory: lumine
         timeout-minutes: 20
-        run: xvfb-run --auto-servernum npm start -- --dev --test ../ide-roslyn/spec
+        run: xvfb-run --auto-servernum node script/test-renderer.js ../ide-roslyn/test/integration
